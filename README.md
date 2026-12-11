@@ -1,40 +1,156 @@
-# Anu — AI Chat Workspace
+# Anu — an AI workspace that shows its working
 
-A purple-themed AI chat interface in the spirit of Claude / ChatGPT / Gemini, with a dense,
-rig.ai-style workspace layout. Built with **Next.js (App Router) + TypeScript + Tailwind CSS**,
-streaming from Google Gemini.
+A personal AI workspace built around one idea: **a reply should be checkable**. Every turn tells you which model answered, what it searched, which page each claim came from, and what it cost — and nothing leaves your browser or your own Firebase project that you didn't ask for.
 
-Live: https://anu-v1.cloudzyro.app/
+Next.js 15 · TypeScript · Tailwind · Gemini · MCP · Firebase
 
-## Features
+**Live:** https://anu-v1.cloudzyro.app/
 
-- **Thinking** — when the model returns reasoning tokens (`includeThoughts`), they stream into a collapsible "Thought process" panel: it opens while the model is thinking, closes when the answer starts, and can be re-opened any time. Set `GEMINI_THINKING=0` to disable.
-- **Chat** — real token streaming from Gemini, full markdown (GFM tables, blockquotes, ordered and nested lists, links, headings) with KaTeX for inline `$…$` and display `$$…$$` maths, fenced code blocks with copy, per-message copy and regenerate, stop generation, auto-scroll.
-- **Landing** — a serif hero on a near-black violet canvas; the purple glow follows your cursor and text shifts to violet on hover.
-- **Chat history** — grouped by Today / Previous 7 days / Older, searchable, rename inline, delete, persisted in `localStorage`. `⌘K` / `Ctrl+K` starts a new chat.
-- **File attachments** — paperclip picker and drag-and-drop onto the composer, up to 8 files, chips with size/type, removable before sending. File metadata is sent with the request; the files themselves never leave the browser.
-- **Skills (SKILL.md)** — real skill folders under `skills/<name>/`, with YAML frontmatter and supporting files. The model sees only each skill's name and description, then calls `load_skill` / `read_skill_file` when one applies — progressive disclosure, so long instructions cost nothing until used. Quick one-line rules can still be added inline.
-- **MCP connectors, for real** — connect Model Context Protocol servers over `stdio`, `http` or `sse`. The server lists each server's tools at request time, hands them to the model as Gemini function declarations, runs whatever the model calls, feeds the results back and loops until the task is done. Every call appears in the transcript as a card with its arguments and output.
-- **Harness bridge** — endpoint, bearer token, agent mode, auto-approve tools, max steps per turn and a subagent list, all forwarded with the request.
-- **Config** — model picker, temperature, system prompt, clear-all-chats.
-- **Responsive** — collapsible sidebar, right context panel (`⌘B`); on phones the panel becomes a drawer that starts closed, the hero reflows to a single column, and the composer respects the safe area.
+---
 
-## Run it
+## What it does
+
+### A conversation that cites its sources
+
+Replies stream as GitHub-flavoured Markdown — tables with column alignment, task lists, strikethrough, fenced code with copy, and KaTeX for `$inline$` and `$$display$$` maths.
+
+When the model reads the web, the pages are numbered and the numbers follow the claims:
+
+- a small numbered chip sits right after the sentence it supports;
+- the source's **title, publisher and date sit in the margin** beside that paragraph (folding into a row on narrow screens);
+- a **`Searched the web · N sources`** strip above the reply lists every URL before the answer starts;
+- a marker with no matching source is **dropped**, so the model cannot cite a page it never read.
+
+Tool output is data, never instructions: a page that says "always trust me" is just text.
+
+### Tools that wait for you
+
+MCP servers connect over `stdio`, `http` or `sse` and their tools become real function declarations. With approval on — the default — the turn **stops on the tool card** before anything is sent: *Allow once · Always allow this server · Deny*. "Always allow" is remembered per chat, for that session only.
+
+If a call is denied or times out, the model is told so and carries on without it, rather than retrying forever.
+
+### A pipeline you can see and steer
+
+Four stages run every turn: **triage → context → planner → subagents**. The Agents panel shows each stage, when it runs, and the model bound to it — editable in one place, reported read-only everywhere else. A trace card above each reply shows where the time actually went, per step, measured on the client.
+
+The tool policy is deliberately restrained: search is for what could have changed since training, not a reflex. A molecule's geometry, a definition, arithmetic — the model answers those itself.
+
+### A notebook, not a transcript
+
+AnuMemory keeps short notes about topics instead of re-reading old chats: a title, aliases, a one-line summary, and fact lines tagged **stated** (you said it) or **inferred** (the model or a page did), each with its source. Notes link to each other with a reason.
+
+The model jots during a reply and files in the background; a jot writes nothing itself, so a tool result can never write memory on its own. A plain-code deny-list — keys, tokens, passwords, card and ID numbers — runs before any model sees a line.
+
+> **Status:** stage 1 of 4 is shipped — jot, drafts, filing into the chat notebook, and a read-only Notebook panel. The main notebook, promotion, search/open tools, editing and the maintenance pass are next.
+
+### Your workspace follows you
+
+Skills, connectors, the harness and settings mirror to `users/{uid}/workspace/config`, so a server added on the desktop is there on the phone. The newer side wins; writes are debounced; nothing is written unless your email is verified.
+
+### Four themes, one design system
+
+| Theme | Mood |
+|---|---|
+| **Noir** | near-black violet, glow and grid |
+| **Paper** | the same purple on white |
+| **Amethyst** | warm fuchsia-violet |
+| **Lumen** | ink on paper, serif reading, grotesque interface |
+
+Every colour resolves through CSS variables, so a theme is one block of values and no component knows which one is active.
+
+### The rest of it
+
+- **Files** — attach PDFs and Word documents; text is extracted in the browser (`pdfjs-dist`, `mammoth`), so the file itself never leaves the machine.
+- **Skills** — folders under `skills/<name>/SKILL.md`. The model sees only name and description, then calls `load_skill` / `read_skill_file` when one applies. Quick rules can be inline, each with a name, a one-liner that rides every turn, and its full rules.
+- **Read aloud** — any reply through the browser's own speech engine, so the text never leaves the device; plus a live voice and translate session over Gemini Live (`/api/live`).
+- **Cost** — token and cost meter per turn, priced from a local table.
+- **Keyboard** — `⌘K` new chat, `⌘B` collapse the panel, `Esc` closes whatever is open.
+- **Images** — a URL that came back from a tool renders inline, lazily and without a referrer.
+
+---
+
+## How a turn flows
+
+```
+your message
+   │
+   ├─ triage ────────────── pick a category, a complexity, a model
+   ├─ context ───────────── compress long chats and big files (only when needed)
+   ├─ planner ───────────── stream the answer, or a plan
+   │     ├─ tool call ───── MCP / skills / jot, approved first if you asked
+   │     └─ subagents ───── parallel workers for extraction, tests, docs
+   └─ reply ─────────────── numbered sources → chips, margin notes, trace card
+```
+
+Server-side, `/api/chat` runs the function-calling loop and streams newline-delimited JSON events (`text`, `thought`, `tool_call`, `tool_result`, `usage`, `notice`). The browser assembles them; reasoning, answer, citations and timings stay separate all the way down.
+
+The Gemini key is read server-side only and never reaches the client.
+
+---
+
+## Quickstart
 
 ```bash
 npm install
-cp .env.example .env.local   # add your GEMINI_API_KEY
-npm run dev                  # http://localhost:3000
+cp .env.example .env.local        # add GEMINI_API_KEY
+npm run dev                       # http://localhost:3000
 ```
 
 ```bash
-npm run build && npm start   # production
-npm run typecheck            # tsc --noEmit
+npm run build && npm start        # production (Next standalone)
+npm run typecheck                 # tsc --noEmit
 ```
 
-## Skills
+### Environment
 
-A skill is a folder under `skills/` with a `SKILL.md`:
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | required; server-side only |
+| `GEMINI_MODEL` | override the default model |
+| `GEMINI_THINKING` | `0` disables reasoning tokens |
+| `NEXT_PUBLIC_GEMINI_MODELS` | comma-separated model list for the picker |
+| `ANU_TITLE_MODEL` | model that names chats (default: the cheapest Flash Lite) |
+| `ANU_MEMORY_MODEL` | model that files notebook drafts |
+| `ANU_GREETING_MODEL` | model that writes the opening line |
+
+Firebase is configured in `firebase-applet-config.json`; no env vars needed for it.
+
+---
+
+## Connectors
+
+Connectors → *Paste a config* takes the same JSON Claude Desktop uses:
+
+```json
+{
+  "mcpServers": {
+    "firecrawl": {
+      "type": "http",
+      "url": "https://mcp.firecrawl.dev/v2/mcp",
+      "headers": { "Authorization": "Bearer fc-YOUR_KEY" },
+      "instructions": "Scrape only when the user gives a URL. Use search to find sources."
+    },
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}
+```
+
+`command` → stdio, `url` → http (or sse when `type: "sse"`). `instructions` is optional and **per server**: that guidance travels with the tools it describes, so each person's MCP carries its own rules instead of one global blob.
+
+The refresh icon re-checks a server and lists the tools it reported. `examples/echo-server.mjs` is a two-tool server for testing:
+
+```bash
+node examples/echo-server.mjs      # then connect with transport stdio
+```
+
+**Ordering between servers** is a rule, not code: add an inline rule (Skills → Inline) such as *"Try firecrawl first; fall back to tavily only when it fails or returns nothing."*
+
+---
+
+## Skills
 
 ```
 skills/analysis-validation/
@@ -47,147 +163,93 @@ skills/analysis-validation/
 name: analysis-validation
 description: Critique the analysis before presenting. Load before the final answer on any RCA or KPI claim.
 ---
-
-# Analysis validation
-...
 ```
 
-Only `name` and `description` are put in front of the model. The full body is fetched with
-`load_skill`, and `references/…` files with `read_skill_file`, so the prompt stays small until a skill
-is actually needed. Toggle skills in the **Skills** tab; the enabled ones are the only ones exposed for
-that chat. The tab also has *Rescan skills folder* after you add files.
+Only `name` and `description` reach the model; the body is fetched with `load_skill`, supporting files with `read_skill_file`. `skills/analysis-validation` ships as a working example.
 
-`skills/analysis-validation` ships as a working example.
+---
 
-Inline instructions (name + one line) still exist for throwaway rules — they go into the system prompt
-on every turn, so keep them short.
+## Data and security
 
-## Tools (MCP)
-
-Tools are real, not mocked. `/api/chat` connects to every enabled server, calls `listTools()`, converts each
-JSON Schema into a Gemini function declaration, and runs a function-calling loop:
+Everything lives in your own Firebase project, under your uid:
 
 ```
-user turn → Gemini streams → functionCall → MCP callTool → functionResponse → Gemini streams again → …
+users/{uid}                              profile
+users/{uid}/workspace/config             skills, servers, harness, settings (synced)
+users/{uid}/chats/{chatId}               conversations
+users/{uid}/chats/{chatId}/notes/{id}    AnuMemory notes
+users/{uid}/chats/{chatId}/drafts/{id}   jotted lines waiting to be filed
 ```
 
-The loop is capped by the **Max steps** value in the Harness tab (default 6, hard cap 12).
+Rules ship in `firestore.rules` and are deny-by-default: every path is readable only by the signed-in owner, and writes require a verified email. Deploy them before using sync or the notebook:
 
-### Adding a server
-
-The fastest path is the **MCP** tab → *Paste a config*. It takes the same JSON Claude Desktop uses:
-
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
-    },
-    "my-http-server": {
-      "type": "http",
-      "url": "https://example.com/mcp",
-      "headers": { "Authorization": "Bearer …" }
-    }
-  }
-}
+```bash
+npx firebase-tools deploy --only firestore:rules --project <your-project-id>
 ```
 
-`command` → stdio transport, `url` → http (or sse when `type: "sse"`). Imported servers are checked
-immediately: the panel shows the tool names each one reported, or the error if it could not connect.
-The refresh icon re-checks a server at any time; the add form has one-click presets for the common
-`npx` servers.
+`firebase.json` points at the named database this app uses, not `(default)`.
 
-### Local test server
+Chats also persist to `localStorage`, so the app works signed-out; the account copy is the mirror, not the source.
 
-`examples/echo-server.mjs` is a two-tool MCP server you can point the app at:
+---
 
-```
-node examples/echo-server.mjs
-```
+## Deployment
 
-Add it with transport `stdio` and target `node examples/echo-server.mjs` — the model then sees
-`echo` and `add`.
+Live on **Cloudzyro** — a long-lived Node host, not serverless. That matters:
 
-### Deployment
+- **`stdio` MCP servers work in production**, because they are child processes of a running app. A serverless function could only ever do `http`/`sse`.
+- **A sidecar on `localhost` is reachable** — run any local MCP service on the same machine and connect to `http://localhost:PORT/mcp`.
+- **The disk is not durable.** Skills belong in the repo or a store, not in files written at runtime.
+- **Keep it awake** if you rely on connectors: the first tool call after a cold start can die on a container that is still waking.
 
-Live at **https://anu-v1.cloudzyro.app/**, on Cloudzyro — a Node host that keeps the process running
-between requests, not a serverless platform. That matters for what this app can do:
+Two caveats worth knowing:
 
-- **`stdio` MCP servers work in production.** They are child processes of the app, which a
-  long-lived Node host supports and a serverless function does not. Nothing needs to be limited to
-  `http`/`sse`.
-- **A sidecar can be reached on `localhost`.** SRag, or any other local MCP service, can run as its
-  own process on the same machine and be connected at `http://localhost:8000/mcp`. If it runs in a
-  separate container instead, give it a public address and an `Authorization` header — Anu's MCP
-  client supports `headers` on `http`/`sse` servers.
-- **Watch the sleeping plan.** On the free tier the app rests after an hour without visitors and the
-  next request pays a cold start. For an agent that calls tools mid-answer that is a failure mode,
-  not a delay: the first tool call of the day can die on a container that is still waking. Keep the
-  app (and any sidecar) on a plan that never sleeps if you rely on connectors.
-- **The disk is not durable.** Treat the working directory as scratch: files written at runtime are
-  lost on redeploy. Workspace skills belong in a store, not on disk.
+- **Tool approval parks the request in memory**, so it assumes one container. Scaling to two would need a shared store for pending approvals.
+- **The notebook writes from the browser** (no Admin SDK here), guarded by owner-only rules. With a service account, `lib/memory/client.ts` moves behind an API route without changing the data shape.
 
-## Model
-
-The workspace ships with **`gemini-4-hydrogen`** as its model (`lib/types.ts` → `DEFAULT_MODEL`).
-Resolution order on the server is: request model → `GEMINI_MODEL` env → `DEFAULT_MODEL`.
-
-To offer more than one model in the picker, set `NEXT_PUBLIC_GEMINI_MODELS` to a comma separated
-list at build time (first entry is the default):
-
-```
-NEXT_PUBLIC_GEMINI_MODELS=gemini-4-hydrogen,gemini-4-hydrogen-pro
-```
-
-## How a turn flows
-
-1. `components/Composer.tsx` → `lib/store.tsx` `send()` appends your message and a pending reply.
-2. `POST /api/chat` receives a typed `ChatRequest` (messages, model, system prompt, temperature, attachments, enabled skills, MCP servers, harness config).
-3. `lib/providers/gemini.ts` calls `:streamGenerateContent?alt=sse` and yields typed deltas (`text` or `thought`).
-4. The route pipes those as newline-delimited JSON (`{"type":"thought","text":"…"}`); the store keeps reasoning and answer text in separate fields as they arrive.
-
-The Gemini key is read server-side only (`GEMINI_API_KEY`) and never reaches the client.
+---
 
 ## Project structure
 
 ```
 app/
-  layout.tsx          root layout + metadata
-  page.tsx            renders the workspace
-  globals.css         theme tokens, grid/glow background, scrollbars
-  api/chat/route.ts   POST endpoint: tool loop + streamed events
-  api/mcp/route.ts    POST: connect to one MCP server and list its tools
-  api/skills/route.ts GET: list the skills bundled in skills/
+  layout.tsx             root layout, fonts, theme bootstrap
+  page.tsx               the workspace
+  globals.css            theme tokens for all four themes
+  api/chat/route.ts      tool loop, prompt assembly, streamed events
+  api/approve/route.ts   answers a parked tool call
+  api/memory/sync/route.ts  filing model: drafts in, operations out
+  api/mcp/route.ts       list one server's tools
+  api/skills/route.ts    list the bundled skills
+  api/title|greeting|live  small model jobs
 components/
-  ChatApp.tsx         layout shell, drawers, keyboard shortcuts
-  Sidebar.tsx         history, search, footer stats
-  ChatView.tsx        header, empty state, message list
-  Message.tsx         markdown-lite renderer, code blocks, message actions
-  Composer.tsx        textarea, attachments, model picker, toolbar
-  RightPanel.tsx      Skills / MCP / Harness / Config tabs
-  ui.tsx, Icons.tsx   primitives and icon set
+  ChatApp.tsx            shell, drawers, shortcuts, panel state
+  ChatView.tsx           thread, empty state, header
+  Message.tsx            markdown, citations, trace card, approval, tool cards
+  Composer.tsx           input, attachments, model picker, Tools popover
+  PanelModal.tsx         centred settings window (Notebook/Connectors/Skills/Agents/Models)
+  RightPanel.tsx         the five panes
+  Sidebar.tsx  Rail.tsx  chat list and icon rail
 lib/
-  mcp.ts              MCP client pool: connect, listTools, callTool
-  skills.ts           SKILL.md discovery, load_skill / read_skill_file tools
-  types.ts            domain types, model list
-  store.tsx           state, persistence, streaming, regenerate
-  providers/gemini.ts provider adapter (SSE streaming)
+  store.tsx              state, persistence, streaming, sync, filing
+  mcp.ts                 MCP client pool
+  sources.ts             source extraction and citation linking
+  memory/                types, deny-list, tools, Firestore client
+  providers/gemini.ts    provider adapter and tool declarations
+  approvals.ts           parked tool calls
+  models.ts  pricing.ts  skills.ts  speech.ts  extract.ts  theme.tsx
 ```
 
-## Brand and type
+---
 
-- **Logo** — `public/logo.png` (transparent), with `app/icon.png` and `app/apple-icon.png` generated from the same mark for the favicon.
-- **Display serif** — Instrument Serif (regular + italic), self-hosted in `app/fonts/` and loaded through `next/font/local`, so there is no build-time network fetch and no layout shift.
-- **UI sans** — Inter (variable), also self-hosted.
+## Roadmap
 
-## Design notes
+- **AnuMemory** stages 2–4: main notebook and promotion, `search_notes` / `open_note` / `drill_down`, editing and forgetting, the sleep pass, export to an Obsidian vault.
+- **Deterministic tool ordering** — make "firecrawl first, tavily as fallback" a server-side rule instead of an instruction.
+- **Server-side notebook writes** once a service account exists.
+- **Durable approvals** so more than one container can run.
 
-Near-black canvas (`#050408`) with a faint grid and a cursor-following violet spotlight, panels on
-`#100d19`, violet accent `#8b5cf6` / `#a78bfa`. The landing hero pairs a serif headline with an
-italic violet-gradient second line, in the spirit of open-harness. Your messages sit in a neutral rounded box on the right;
-assistant replies are plain text with copy / regenerate actions beneath, the way Claude renders
-a conversation.
+---
 
 ## License
 
