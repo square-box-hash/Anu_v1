@@ -1,5 +1,8 @@
 export type ProviderId = "gemini" | "openai" | "anthropic";
 
+/** Gemini 4 family — the 4-* ids and Helium, which succeeded 4 Hydrogen. */
+const GEMINI4_ID = /^gemini-(4-|helium$)/i;
+
 export const AUTO_MODEL_ID = "auto";
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
@@ -132,6 +135,17 @@ export const BUILTIN_MODELS: ModelEntry[] = [
     provider: "gemini",
     badge: "Planner",
     fallbackId: "gemini-3.8-flash",
+    noTemperature: true,
+    thinkingSeries: "gemini4",
+  },
+  {
+    id: "gemini-helium",
+    label: "Gemini Helium",
+    hint: "successor to Hydrogen · 1M context, five thinking levels",
+    role: "general",
+    modality: "text",
+    provider: "gemini",
+    badge: "New",
     noTemperature: true,
     thinkingSeries: "gemini4",
   },
@@ -304,8 +318,8 @@ export function getAllModels(customModels: CustomModelConfig[] = []): ModelEntry
       endpointUrl: c.endpointUrl,
       customToken: c.customToken,
       isGemma: /^gemma-/i.test(c.id),
-      noTemperature: /^gemini-4-/i.test(c.id),
-      thinkingSeries: /^gemini-4-/i.test(c.id) ? "gemini4" : /^gemini-3/i.test(c.id) ? "gemini3" : undefined,
+      noTemperature: GEMINI4_ID.test(c.id),
+      thinkingSeries: GEMINI4_ID.test(c.id) ? "gemini4" : /^gemini-3/i.test(c.id) ? "gemini3" : undefined,
     }));
 
   const deduped = [...MODELS];

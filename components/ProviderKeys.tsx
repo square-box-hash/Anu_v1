@@ -11,6 +11,7 @@ interface CatalogueModel {
   id: string;
   label: string;
   hint?: string;
+  chat: boolean;
 }
 
 const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
@@ -90,12 +91,13 @@ export default function ProviderKeys() {
   };
 
   const list = open ? (catalogue[open] ?? []) : [];
-  const shown = list.filter(
-    (m) =>
-      !query.trim() ||
-      m.id.toLowerCase().includes(query.trim().toLowerCase()) ||
-      m.label.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  // Every word must appear somewhere in the id, name or hint — "4 helium" finds gemini-helium.
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = list.filter((m) => {
+    if (!words.length) return true;
+    const hay = `${m.id} ${m.label} ${m.hint ?? ""}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
 
   return (
     <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
@@ -169,32 +171,50 @@ export default function ProviderKeys() {
                   </div>
                 </div>
 
+                <div className="flex items-center justify-between px-1 text-[10px] text-faint">
+                  <span>
+                    {words.length ? `${shown.length} of ${list.length} models` : `${list.length} models`}
+                  </span>
+                  {words.length ? (
+                    <button type="button" onClick={() => setQuery("")} className="text-accent-pale hover:underline">
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+
                 <div className="max-h-[220px] space-y-1 overflow-y-auto pr-0.5">
                   {shown.length === 0 && <p className="px-1 py-2 text-[11px] text-faint">No models match.</p>}
                   {shown.map((m) => (
                     <button
                       key={m.id}
                       type="button"
+                      disabled={!m.chat}
                       onClick={() => useModel(provider.id, m)}
                       className={cx(
                         "flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
                         added.has(m.id)
                           ? "border-accent/40 bg-accent/10"
                           : "border-line bg-surface hover:border-linestrong",
+                        !m.chat && "cursor-not-allowed opacity-55 hover:border-line",
                       )}
                     >
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-[11.5px] text-ink">{m.label}</span>
+                          {!m.chat && (
+                            <span className="shrink-0 rounded border border-line px-1 py-[0.5px] font-mono text-[8.5px] uppercase tracking-wider text-faint">
+                              no chat
+                            </span>
+                          )}
                         </span>
                         <span className="block truncate font-mono text-[9.5px] text-faint">{m.id}</span>
                         {m.hint ? <span className="block truncate text-[10px] text-faint/80">{m.hint}</span> : null}
                       </span>
                       {added.has(m.id) ? (
                         <Check className="mt-0.5 h-3 w-3 shrink-0 text-accent-soft" />
-                      ) : (
+                      ) : m.chat ? (
                         <span className="mt-0.5 shrink-0 text-[10px] text-faint">Use</span>
-                      )}
+                      ) : null}
                     </button>
                   ))}
                 </div>
