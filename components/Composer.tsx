@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { TRANSLATE_LANGUAGES, getAllModels } from "@/lib/models";
 import { useStore } from "@/lib/store";
 import { canExtract, extractText } from "@/lib/extract";
@@ -8,6 +9,7 @@ import type { Attachment } from "@/lib/types";
 import { cx, formatBytes, uid } from "@/lib/utils";
 import {
   Bolt,
+  Check,
   Chevron,
   Cpu,
   File,
@@ -58,6 +60,21 @@ function base64ToFloat32(base64: string): Float32Array {
   return out;
 }
 
+/** Where a panel anchored to a trigger should sit, in viewport coordinates. */
+function anchorAbove(el: HTMLElement | null, width: number, maxHeight: number) {
+  if (!el || typeof window === "undefined") return null;
+  const rect = el.getBoundingClientRect();
+  const w = Math.min(width, window.innerWidth - 16);
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
+  const room = rect.top - 16;
+  return {
+    left,
+    bottom: window.innerHeight - rect.top + 8,
+    width: w,
+    maxHeight: Math.max(180, Math.min(maxHeight, room)),
+  };
+}
+
 export default function Composer({ variant = "dock" }: { variant?: "dock" | "hero" }) {
   const hero = variant === "hero";
   const store = useStore();
@@ -73,6 +90,12 @@ export default function Composer({ variant = "dock" }: { variant?: "dock" | "her
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<ReturnType<typeof anchorAbove>>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement>(null);
+  const toolsPanelRef = useRef<HTMLDivElement>(null);
+  const [toolsPos, setToolsPos] = useState<ReturnType<typeof anchorAbove>>(null);
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
@@ -89,11 +112,45 @@ export default function Composer({ variant = "dock" }: { variant?: "dock" | "her
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !menuPanelRef.current?.contains(target)) setMenu(false);
+      if (!toolsBtnRef.current?.contains(target) && !toolsPanelRef.current?.contains(target)) setToolsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenu(false);
+        setToolsOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
+
+  // Both panels are fixed to the viewport, so close them when the page moves under them.
+  useEffect(() => {
+    if (!menu && !toolsOpen) return;
+    const close = () => {
+      setMenu(false);
+      setToolsOpen(false);
+    };
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Node && (menuPanelRef.current?.contains(target) || toolsPanelRef.current?.contains(target))) {
+        return;
+      }
+      close();
+    };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [menu, toolsOpen]);
 
   useEffect(() => {
     return () => {
@@ -361,52 +418,83 @@ export default function Composer({ variant = "dock" }: { variant?: "dock" | "her
 
             <div className="relative" ref={menuRef}>
               <button
-                onClick={() => setMenu((m) => !m)}
+                ref={menuBtnRef}
+                type="button"
+                onClick={() => {
+                  if (menu) {
+                    setMenu(false);
+                    return;
+                  }
+                  setMenuPos(anchorAbove(menuBtnRef.current, 320, 420));
+                  setMenu(true);
+                }}
+                aria-expanded={menu}
+                aria-haspopup="menu"
                 className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1.5 text-[11.5px] text-ink/85 transition-colors hover:border-linestrong"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-accent-soft" />
                 <span className="max-w-[140px] truncate">{activeModel.label}</span>
                 <Chevron className={cx("h-3 w-3 text-faint transition-transform", menu && "rotate-180")} />
               </button>
-              {menu && (
-                <div className="absolute bottom-full left-0 z-30 mb-2 max-h-[340px] w-[290px] animate-rise overflow-y-auto rounded-xl border border-line bg-panel2 shadow-2xl shadow-black/60">
-                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-panel2/95 px-3 py-2 backdrop-blur">
-                    <span className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-faint">
-                      Model & Orchestrator
-                    </span>
-                    <span className="font-mono text-[9px] text-faint">{allModels.length} ready</span>
-                  </div>
-                  {allModels.map((m) => (
-                    <button
-                      key={m.id}
-                      onClick={() => {
-                        store.updateSettings({
-                          model: m.id,
-                          autoRoute: m.id === "auto" ? true : store.settings.autoRoute,
-                        });
-                        setMenu(false);
+              {menu && menuPos && typeof document !== "undefined"
+                ? createPortal(
+                    <div
+                      ref={menuPanelRef}
+                      role="menu"
+                      aria-label="Model"
+                      style={{
+                        left: menuPos.left,
+                        bottom: menuPos.bottom,
+                        width: menuPos.width,
+                        maxHeight: menuPos.maxHeight,
                       }}
-                      className={cx(
-                        "flex w-full items-start justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-hover",
-                        m.id === store.settings.model && "bg-accent/10",
-                      )}
+                      className="fixed z-[80] flex animate-rise flex-col overflow-hidden rounded-2xl border border-linestrong bg-panel2 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)]"
                     >
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5 text-[12px] text-ink">
-                          <span className="truncate">{m.label}</span>
-                          {m.badge && (
-                            <span className="shrink-0 rounded border border-line bg-sunken px-1 py-[0.5px] font-mono text-[8.5px] uppercase tracking-wider text-accent-pale">
-                              {m.badge}
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-0.5 block line-clamp-1 text-[10px] text-faint">{m.hint}</span>
-                      </span>
-                      {m.id === store.settings.model && <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent-soft" />}
-                    </button>
-                  ))}
-                </div>
-              )}
+                      <div className="flex shrink-0 items-center justify-between border-b border-line px-3.5 py-2.5">
+                        <span className="font-mono text-[9.5px] uppercase tracking-[0.16em] text-faint">Model</span>
+                        <span className="font-mono text-[9px] text-faint">{allModels.length} available</span>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+                        {allModels.map((m) => {
+                          const active = m.id === store.settings.model;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => {
+                                store.updateSettings({
+                                  model: m.id,
+                                  autoRoute: m.id === "auto" ? true : store.settings.autoRoute,
+                                });
+                                setMenu(false);
+                              }}
+                              className={cx(
+                                "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors",
+                                active ? "bg-accent/15" : "hover:bg-hover",
+                              )}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5">
+                                  <span className="truncate text-[12.5px] text-ink">{m.label}</span>
+                                  {m.badge && (
+                                    <span className="shrink-0 rounded border border-line bg-sunken px-1 py-[0.5px] font-mono text-[8.5px] uppercase tracking-wider text-accent-pale">
+                                      {m.badge}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="mt-0.5 block truncate text-[10.5px] text-faint">{m.hint}</span>
+                              </span>
+                              {active && <Check className="h-3.5 w-3.5 shrink-0 text-accent-soft" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>,
+                    document.body,
+                  )
+                : null}
             </div>
 
             {store.settings.model !== "auto" && (
@@ -449,8 +537,16 @@ export default function Composer({ variant = "dock" }: { variant?: "dock" | "her
             {/* What this turn can actually use, and a switch for each. */}
             <div className="relative">
               <button
+                ref={toolsBtnRef}
                 type="button"
-                onClick={() => setToolsOpen((open) => !open)}
+                onClick={() => {
+                  if (toolsOpen) {
+                    setToolsOpen(false);
+                    return;
+                  }
+                  setToolsPos(anchorAbove(toolsBtnRef.current, 290, 360));
+                  setToolsOpen(true);
+                }}
                 aria-expanded={toolsOpen}
                 aria-label="Tools this turn can use"
                 className={cx(
@@ -463,62 +559,75 @@ export default function Composer({ variant = "dock" }: { variant?: "dock" | "her
                 <Terminal className="h-3 w-3" />
                 Tools {enabledServers + enabledSkills}
               </button>
-              {toolsOpen ? (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setToolsOpen(false)} />
-                  <div className="absolute bottom-[calc(100%+8px)] left-0 z-40 w-[290px] rounded-xl border border-linestrong bg-panel p-2 shadow-2xl">
-                    <p className="px-2 pb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint/80">
-                      this chat
-                    </p>
-                    {store.servers.length === 0 && store.skills.length === 0 ? (
-                      <p className="px-2 py-1.5 text-[11px] leading-relaxed text-faint">
-                        No connectors or rules yet — add them under Connectors and Skills.
-                      </p>
-                    ) : null}
-                    {store.servers.map((server) => (
-                      <button
-                        key={server.id}
-                        type="button"
-                        onClick={() => store.toggleServer(server.id)}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[12px] text-ink">{server.name}</span>
-                          <span className="block truncate text-[10px] text-faint">
-                            {server.tools?.length ? `${server.tools.length} tools` : server.transport}
+              {toolsOpen && toolsPos && typeof document !== "undefined"
+                ? createPortal(
+                    <div
+                      ref={toolsPanelRef}
+                      role="dialog"
+                      aria-label="Tools this turn can use"
+                      style={{
+                        left: toolsPos.left,
+                        bottom: toolsPos.bottom,
+                        width: toolsPos.width,
+                        maxHeight: toolsPos.maxHeight,
+                      }}
+                      className="fixed z-[80] flex animate-rise flex-col overflow-hidden rounded-2xl border border-linestrong bg-panel shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)]"
+                    >
+                      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                        <p className="px-2 pb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-faint/80">
+                          this chat
+                        </p>
+                        {store.servers.length === 0 && store.skills.length === 0 ? (
+                          <p className="px-2 py-1.5 text-[11px] leading-relaxed text-faint">
+                            No connectors or rules yet — add them under Connectors and Skills.
+                          </p>
+                        ) : null}
+                        {store.servers.map((server) => (
+                          <button
+                            key={server.id}
+                            type="button"
+                            onClick={() => store.toggleServer(server.id)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12px] text-ink">{server.name}</span>
+                              <span className="block truncate text-[10px] text-faint">
+                                {server.tools?.length ? `${server.tools.length} tools` : server.transport}
+                              </span>
+                            </span>
+                            <Toggle checked={server.enabled} onChange={() => store.toggleServer(server.id)} label={server.name} />
+                          </button>
+                        ))}
+                        {store.skills.map((skill) => (
+                          <button
+                            key={skill.id}
+                            type="button"
+                            onClick={() => store.toggleSkill(skill.id)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12px] text-ink">{skill.name}</span>
+                              <span className="block truncate text-[10px] text-faint">{skill.description || "rule"}</span>
+                            </span>
+                            <Toggle checked={skill.enabled} onChange={() => store.toggleSkill(skill.id)} label={skill.name} />
+                          </button>
+                        ))}
+                        <div className="mt-1 flex items-center gap-2 border-t border-line px-2 pt-1.5">
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[12px] text-ink">Agent mode</span>
+                            <span className="block text-[10px] text-faint">Chains tool steps, asks first</span>
                           </span>
-                        </span>
-                        <Toggle checked={server.enabled} onChange={() => store.toggleServer(server.id)} label={server.name} />
-                      </button>
-                    ))}
-                    {store.skills.map((skill) => (
-                      <button
-                        key={skill.id}
-                        type="button"
-                        onClick={() => store.toggleSkill(skill.id)}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[12px] text-ink">{skill.name}</span>
-                          <span className="block truncate text-[10px] text-faint">{skill.description || "rule"}</span>
-                        </span>
-                        <Toggle checked={skill.enabled} onChange={() => store.toggleSkill(skill.id)} label={skill.name} />
-                      </button>
-                    ))}
-                    <div className="mt-1 flex items-center gap-2 border-t border-line px-2 pt-1.5">
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[12px] text-ink">Agent mode</span>
-                        <span className="block text-[10px] text-faint">Chains tool steps, asks first</span>
-                      </span>
-                      <Toggle
-                        checked={store.harness.agentMode}
-                        onChange={(value) => store.updateHarness({ agentMode: value })}
-                        label="Agent mode"
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : null}
+                          <Toggle
+                            checked={store.harness.agentMode}
+                            onChange={(value) => store.updateHarness({ agentMode: value })}
+                            label="Agent mode"
+                          />
+                        </div>
+                      </div>
+                    </div>,
+                    document.body,
+                  )
+                : null}
             </div>
             <button
               onClick={() => store.updateHarness({ enabled: !store.harness.enabled })}

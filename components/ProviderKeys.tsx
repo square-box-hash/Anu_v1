@@ -11,7 +11,6 @@ interface CatalogueModel {
   id: string;
   label: string;
   hint?: string;
-  tier: "free" | "paid";
 }
 
 const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
@@ -24,6 +23,13 @@ const PROVIDER_NAME: Record<ProviderId, string> = {
   gemini: "Gemini",
   openai: "OpenAI",
   anthropic: "Anthropic",
+};
+
+/** True of the provider's whole API — not a guess about one model. */
+const TIER_NOTE: Record<ProviderId, string> = {
+  gemini: "Free tier exists for some models — Google decides which, and it changes.",
+  openai: "Paid only — no free API tier.",
+  anthropic: "Paid only — no free API tier.",
 };
 
 /**
@@ -39,7 +45,6 @@ export default function ProviderKeys() {
   const [loading, setLoading] = useState<ProviderId | null>(null);
   const [errors, setErrors] = useState<Partial<Record<ProviderId, string>>>({});
   const [query, setQuery] = useState("");
-  const [tier, setTier] = useState<"all" | "free" | "paid">("all");
 
   const added = useMemo(() => new Set(store.settings.customModels.map((m) => m.id)), [store.settings.customModels]);
 
@@ -64,7 +69,6 @@ export default function ProviderKeys() {
       setCatalogue((c) => ({ ...c, [provider]: data.models }));
       setOpen(provider);
       setQuery("");
-      setTier("all");
     } catch (err) {
       setErrors((e) => ({ ...e, [provider]: err instanceof Error ? err.message : "Could not load the models." }));
     } finally {
@@ -79,7 +83,7 @@ export default function ProviderKeys() {
       provider: provider === "openai" ? "openai-compatible" : provider,
       role: "general",
       providerKey: provider,
-      hint: `${PROVIDER_NAME[provider]} · ${m.tier === "free" ? "free tier" : "paid"}`,
+      hint: `${PROVIDER_NAME[provider]} · ${m.hint ?? m.id}`.slice(0, 160),
       ...(provider === "openai" ? { endpointUrl: "https://api.openai.com/v1" } : {}),
     };
     store.addCustomModel(entry);
@@ -88,12 +92,10 @@ export default function ProviderKeys() {
   const list = open ? (catalogue[open] ?? []) : [];
   const shown = list.filter(
     (m) =>
-      (tier === "all" || m.tier === tier) &&
-      (!query.trim() ||
-        m.id.toLowerCase().includes(query.trim().toLowerCase()) ||
-        m.label.toLowerCase().includes(query.trim().toLowerCase())),
+      !query.trim() ||
+      m.id.toLowerCase().includes(query.trim().toLowerCase()) ||
+      m.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  const freeCount = list.filter((m) => m.tier === "free").length;
 
   return (
     <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
@@ -130,6 +132,7 @@ export default function ProviderKeys() {
                 {loading === provider.id ? "Loading…" : models ? "Reload" : "Load models"}
               </button>
             </div>
+            <p className="px-0.5 text-[10px] text-faint">{TIER_NOTE[provider.id]}</p>
             {error && (
               <p className="rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[10.5px] leading-relaxed text-danger">
                 {error}
@@ -141,12 +144,11 @@ export default function ProviderKeys() {
                 onClick={() => {
                   setOpen(isOpen ? null : provider.id);
                   setQuery("");
-                  setTier("all");
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[11px] text-muted transition-colors hover:text-ink"
               >
                 <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
-                  {models.length} models · {freeCount} free
+                  {models.length} models
                 </span>
                 <span className="ml-auto text-[10.5px] text-accent-pale">{isOpen ? "Hide" : "Show list"}</span>
               </button>
@@ -165,21 +167,6 @@ export default function ProviderKeys() {
                       className={cx(inputClass, "py-1.5 pl-7 text-[11.5px]")}
                     />
                   </div>
-                  {(["all", "free", "paid"] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTier(t)}
-                      className={cx(
-                        "rounded-md border px-1.5 py-1 font-mono text-[9.5px] uppercase tracking-wider transition-colors",
-                        tier === t
-                          ? "border-accent/50 bg-accent/15 text-accent-pale"
-                          : "border-line text-faint hover:text-ink",
-                      )}
-                    >
-                      {t}
-                    </button>
-                  ))}
                 </div>
 
                 <div className="max-h-[220px] space-y-1 overflow-y-auto pr-0.5">
@@ -199,16 +186,6 @@ export default function ProviderKeys() {
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-[11.5px] text-ink">{m.label}</span>
-                          <span
-                            className={cx(
-                              "shrink-0 rounded border px-1 py-[0.5px] font-mono text-[8.5px] uppercase tracking-wider",
-                              m.tier === "free"
-                                ? "border-ok/40 text-ok"
-                                : "border-line text-faint",
-                            )}
-                          >
-                            {m.tier}
-                          </span>
                         </span>
                         <span className="block truncate font-mono text-[9.5px] text-faint">{m.id}</span>
                         {m.hint ? <span className="block truncate text-[10px] text-faint/80">{m.hint}</span> : null}
@@ -228,8 +205,8 @@ export default function ProviderKeys() {
       })}
 
       <p className="text-[10.5px] leading-relaxed text-faint">
-        The list comes from the provider for that key. Free/paid follows the provider&apos;s published pricing (Gemini&apos;s
-        free tier covers Flash-class models; OpenAI and Anthropic have no free API tier) — check your account for limits.
+        The list is whatever the provider returns for that key — no model names are stored in the app, so a model released
+        today shows up the same day.
       </p>
     </div>
   );
