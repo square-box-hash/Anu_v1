@@ -138,11 +138,12 @@ export const SUBAGENT_TOOL_DECLARATION: FunctionDeclaration = {
 };
 
 function isGemini4(model: string): boolean {
-  return /^gemini-4-/i.test(model);
+  // The 4-* ids, and Helium, which succeeded 4 Hydrogen without a generation number.
+  return /^gemini-(4-|helium$)/i.test(model);
 }
 
 function isGemini3Or4(model: string): boolean {
-  return /^gemini-[34]/i.test(model) && !/live|tts|transcribe|embedding|image/i.test(model);
+  return /^gemini-(3|4|helium)/i.test(model) && !/live|tts|transcribe|embedding|image/i.test(model);
 }
 
 function isGemma(model: string): boolean {

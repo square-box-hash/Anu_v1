@@ -17,6 +17,8 @@ export interface CatalogueModel {
   id: string;
   label: string;
   hint?: string;
+  /** False when the provider says this model cannot answer a chat turn (image, TTS, embedding, …). */
+  chat: boolean;
 }
 
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
@@ -91,9 +93,9 @@ async function listGemini(key: string): Promise<CatalogueModel[]> {
     for (const model of data.models ?? []) {
       const id = String(model.name ?? "").replace(/^models\//, "");
       if (!id) continue;
-      // Only models that can actually answer a chat turn.
       const methods = model.supportedGenerationMethods ?? [];
-      if (methods.length && !methods.includes("generateContent")) continue;
+      // Everything the key can see is listed — nothing is dropped by name.
+      // The API itself says which of them can chat (generateContent).
       out.push({
         id,
         label: model.displayName || id,
@@ -101,12 +103,14 @@ async function listGemini(key: string): Promise<CatalogueModel[]> {
           .filter(Boolean)
           .join(" · ")
           .slice(0, 160),
+        chat: methods.length === 0 || methods.includes("generateContent"),
       });
     }
     pageToken = data.nextPageToken ?? "";
     if (!pageToken) break;
   }
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  // Chat models first, then the rest; alphabetical inside each group.
+  return out.sort((a, b) => Number(b.chat) - Number(a.chat) || a.id.localeCompare(b.id));
 }
 
 /** OpenAI's list is every object the key can see; keep the chat models. */
@@ -123,7 +127,7 @@ async function listOpenAi(key: string): Promise<CatalogueModel[]> {
     .map((m) => String(m.id ?? ""))
     .filter((id) => id && OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id))
     .sort()
-    .map((id) => ({ id, label: id, hint: "OpenAI API" }));
+    .map((id) => ({ id, label: id, hint: "OpenAI API", chat: true }));
 }
 
 async function listAnthropic(key: string): Promise<CatalogueModel[]> {
@@ -141,6 +145,7 @@ async function listAnthropic(key: string): Promise<CatalogueModel[]> {
       id: String(m.id),
       label: m.display_name || String(m.id),
       hint: "Anthropic API",
+      chat: true,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
