@@ -1,4 +1,4 @@
-import type { CustomModelConfig, OrchestrationConfig } from "./models";
+import type { CustomModelConfig, OrchestrationConfig, ProviderId } from "./models";
 export { AUTO_MODEL_ID, DEFAULT_MODEL, MODELS, getAllModels, findModel } from "./models";
 export type { ModelEntry, CustomModelConfig, OrchestrationConfig, RoleAssignments, ModelRole } from "./models";
 
@@ -136,6 +136,8 @@ export interface Settings {
   autoRoute: boolean;
   orchestration: OrchestrationConfig;
   customModels: CustomModelConfig[];
+  /** API keys for the model catalogues, kept in this browser like customModels. */
+  providerKeys: Partial<Record<ProviderId, string>>;
 }
 
 export interface ChatRequest {
