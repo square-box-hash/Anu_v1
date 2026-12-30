@@ -63,6 +63,7 @@ Every colour resolves through CSS variables, so a theme is one block of values a
 - **Files** — attach PDFs and Word documents; text is extracted in the browser (`pdfjs-dist`, `mammoth`), so the file itself never leaves the machine.
 - **Skills** — folders under `skills/<name>/SKILL.md`. The model sees only name and description, then calls `load_skill` / `read_skill_file` when one applies. Quick rules can be inline, each with a name, a one-liner that rides every turn, and its full rules.
 - **Read aloud** — any reply through the browser's own speech engine, so the text never leaves the device; plus a live voice and translate session over Gemini Live (`/api/live`).
+- **Code sandbox** — a Code panel in the app and a `run_code` tool the model can call. Snippets run in a self-hosted [Piston](https://github.com/engineer-man/piston) engine: 60+ languages including Rust, 2 GB of memory per job, behind the same approval card as any other tool. See [sandbox/README.md](./sandbox/README.md).
 - **Cost** — token and cost meter per turn, priced from a local table.
 - **Keyboard** — `⌘K` new chat, `⌘B` collapse the panel, `Esc` closes whatever is open.
 - **Images** — a URL that came back from a tool renders inline, lazily and without a referrer.
@@ -112,6 +113,9 @@ npm run typecheck                 # tsc --noEmit
 | `ANU_TITLE_MODEL` | model that names chats (default: the cheapest Flash Lite) |
 | `ANU_MEMORY_MODEL` | model that files notebook drafts |
 | `ANU_GREETING_MODEL` | model that writes the opening line |
+| `PISTON_URL` | base URL of the Piston sandbox (unset = no sandbox, no `run_code` tool) |
+| `PISTON_TOKEN` | optional bearer token sent to Piston (for a reverse proxy) |
+| `PISTON_MEMORY_MB` | optional, memory per job in MB (default `2048`) |
 
 Firebase is configured in `firebase-applet-config.json`; no env vars needed for it.
 
@@ -147,6 +151,25 @@ node examples/echo-server.mjs      # then connect with transport stdio
 ```
 
 **Ordering between servers** is a rule, not code: add an inline rule (Skills → Inline) such as *"Try firecrawl first; fall back to tavily only when it fails or returns nothing."*
+
+---
+
+## Code sandbox
+
+The Code panel (`Rail → Code`) is a small editor: pick a runtime, write a snippet, run it, read stdout, stderr and the exit code. The model has the same engine as a tool, `run_code(language, code, stdin?, args?)`, and it waits for your approval like any other tool.
+
+The engine is [Piston](https://github.com/engineer-man/piston) — open source, one Docker container, 60+ runtimes (python, javascript, typescript, **rust**, c, c++, go, java, ruby, php, bash, …). It is not hosted by the app: Cloudzyro gives the app one 512 MB container and no Docker, so Piston runs on its own VPS and the app calls it over HTTP.
+
+```bash
+# on the VPS — full steps in sandbox/README.md
+docker run -d --name piston_api --privileged -p 127.0.0.1:2000:2000 \
+  -e PISTON_RUN_MEMORY_LIMIT=2147483648 -e PISTON_COMPILE_MEMORY_LIMIT=2147483648 \
+  -e PISTON_MAX_FILE_SIZE=2147483648 -e PISTON_RUN_TIMEOUT=15000 -e PISTON_COMPILE_TIMEOUT=30000 \
+  -v /opt/piston:/piston ghcr.io/engineer-man/piston
+node cli/index.js ppman install python javascript typescript rust c++ c go java ruby php bash
+```
+
+Then set `PISTON_URL` (and `PISTON_TOKEN` if you put a token-checking proxy in front) on the app. Limits are 2 GB of memory per job and 2 GB per file, 15 s to run and 30 s to compile; each run is a fresh temp directory, so files do not persist between runs.
 
 ---
 
@@ -221,13 +244,16 @@ app/
   api/memory/sync/route.ts  filing model: drafts in, operations out
   api/mcp/route.ts       list one server's tools
   api/skills/route.ts    list the bundled skills
+  api/sandbox/route.ts   language list + run one snippet in Piston
   api/title|greeting|live  small model jobs
+sandbox/                 Piston setup for the VPS (README + compose)
 components/
   ChatApp.tsx            shell, drawers, shortcuts, panel state
   ChatView.tsx           thread, empty state, header
   Message.tsx            markdown, citations, trace card, approval, tool cards
   Composer.tsx           input, attachments, model picker, Tools popover
   PanelModal.tsx         centred settings window (Notebook/Connectors/Skills/Agents/Models)
+  CodeTab.tsx            code editor + sandbox output
   RightPanel.tsx         the five panes
   Sidebar.tsx  Rail.tsx  chat list and icon rail
 lib/
@@ -237,6 +263,7 @@ lib/
   memory/                types, deny-list, tools, Firestore client
   providers/gemini.ts    provider adapter and tool declarations
   approvals.ts           parked tool calls
+  sandbox.ts             Piston client, limits and the run_code declaration
   models.ts  pricing.ts  skills.ts  speech.ts  extract.ts  theme.tsx
 ```
 

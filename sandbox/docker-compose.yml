@@ -1,0 +1,20 @@
+# Piston on the sandbox VPS — see README.md in this folder.
+# docker compose up -d   (then install runtimes with the Piston CLI)
+services:
+  piston:
+    image: ghcr.io/engineer-man/piston
+    container_name: piston_api
+    privileged: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2000:2000"
+    environment:
+      PISTON_RUN_MEMORY_LIMIT: "2147483648"
+      PISTON_COMPILE_MEMORY_LIMIT: "2147483648"
+      PISTON_MAX_FILE_SIZE: "2147483648"
+      PISTON_RUN_TIMEOUT: "15000"
+      PISTON_COMPILE_TIMEOUT: "30000"
+    volumes:
+      - piston:/piston
+volumes:
+  piston:

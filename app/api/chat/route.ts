@@ -23,6 +23,14 @@ import type { McpServerConfig } from "@/lib/mcp";
 import { MEMORY_CONFIG } from "@/lib/memory";
 import { AUTO_MODEL_ID, DEFAULT_MODEL, DEFAULT_ORCHESTRATION_CONFIG, findModel } from "@/lib/models";
 import { SKILL_TOOL_DECLARATIONS, SKILL_TOOL_NAMES, listSkills, runSkillTool } from "@/lib/skills";
+import {
+  SANDBOX_SERVER,
+  SANDBOX_TOOL_DECLARATION,
+  SANDBOX_TOOL_NAME,
+  formatSandboxResult,
+  runSandbox,
+  sandboxConfigured,
+} from "@/lib/sandbox";
 import type { ChatRequest, RoutingInfo, Usage } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -128,6 +136,7 @@ function systemPromptFor(
   contextBrief?: string | null,
   routeNote?: string,
   tools: McpTool[] = [],
+  sandboxOn = false,
 ): string {
   const blocks: string[] = [];
   if (body.systemPrompt?.trim()) blocks.push(body.systemPrompt.trim());
@@ -170,6 +179,16 @@ function systemPromptFor(
   }
 
   blocks.push(toolPolicyFor(tools));
+
+  if (sandboxOn) {
+    blocks.push(
+      [
+        "Code sandbox: the tool run_code runs a snippet in the user's sandbox (Piston) and returns its compile output, stdout, stderr and exit code.",
+        "Use it to check code you wrote when the result matters — a tricky snippet, a calculation, a test — or when the user asks you to run something.",
+        "Each call is a fresh job: files do not persist between calls. Quote the output you rely on, and never claim a run you did not make.",
+      ].join(" "),
+    );
+  }
 
   const serverNotes = serverInstructionsFor(body.mcpServers);
   if (serverNotes) blocks.push(serverNotes);
@@ -415,8 +434,11 @@ export async function POST(request: Request) {
         const jotBudget: JotBudget = { used: 0 };
         const memoryOn = body.memory?.enabled !== false && body.memory?.paused !== true;
 
+        const sandboxOn = sandboxConfigured();
+
         const declarations = [
           ...(memoryOn ? MEMORY_TOOL_DECLARATIONS : []),
+          ...(sandboxOn ? [SANDBOX_TOOL_DECLARATION] : []),
           ...toFunctionDeclarations(tools),
           ...(activeSkills.length ? SKILL_TOOL_DECLARATIONS : []),
           ...(allowSubagents ? [SUBAGENT_TOOL_DECLARATION] : []),
@@ -432,7 +454,7 @@ export async function POST(request: Request) {
           ? `Orchestration active (${category}): For complex coding/multi-part tasks, output a concise plan and call "${SUBAGENT_TOOL_NAME}" to delegate focused sub-edits, unit tests, docstrings, or JSON extraction in parallel to Gemma 4 (26B/31B) or Gemini 3.5 Flash Lite before synthesizing your final answer.`
           : undefined;
 
-        const systemPrompt = systemPromptFor(body, activeSkills, compressedBrief, orchestrationInstruction, tools);
+        const systemPrompt = systemPromptFor(body, activeSkills, compressedBrief, orchestrationInstruction, tools, sandboxOn);
 
         for (let step = 0; step < maxSteps; step++) {
           const calls: { id?: string; name: string; args: Record<string, unknown> }[] = [];
@@ -528,6 +550,71 @@ export async function POST(request: Request) {
                   response: { results: settled },
                 },
               });
+              continue;
+            }
+
+            if (call.name === SANDBOX_TOOL_NAME) {
+              const args = (call.args ?? {}) as { language?: unknown; code?: unknown; stdin?: unknown; args?: unknown };
+              const preapproved = (body.preapprovedServers ?? []).includes(SANDBOX_SERVER);
+              const needsApproval = !body.harness?.autoApprove && !preapproved;
+
+              send({
+                type: "tool_call",
+                id,
+                server: SANDBOX_SERVER,
+                name: SANDBOX_TOOL_NAME,
+                args: call.args,
+                awaiting: needsApproval,
+              });
+
+              if (needsApproval) {
+                const decision = await waitForApproval(id);
+                if (!decision.allow) {
+                  const why = decision.reason ?? "not approved";
+                  send({ type: "tool_result", id, ok: false, content: "", error: `Not run — ${why}.` });
+                  responseParts.push({
+                    functionResponse: {
+                      id: call.id,
+                      name: call.name,
+                      response: {
+                        error: `The user did not approve this call (${why}). Do not retry it; carry on without it or ask what to do instead.`,
+                      },
+                    },
+                  });
+                  continue;
+                }
+                // Same id, so the card updates in place instead of stacking.
+                send({ type: "tool_call", id, server: SANDBOX_SERVER, name: SANDBOX_TOOL_NAME, args: call.args, awaiting: false });
+              }
+
+              const language = typeof args.language === "string" ? args.language.trim() : "";
+              const code = typeof args.code === "string" ? args.code : "";
+              if (!language || !code.trim()) {
+                const message = "run_code needs a language and a non-empty code string.";
+                send({ type: "tool_result", id, ok: false, content: "", error: message });
+                responseParts.push({ functionResponse: { id: call.id, name: call.name, response: { error: message } } });
+                continue;
+              }
+
+              try {
+                const result = await runSandbox({
+                  language,
+                  code,
+                  stdin: typeof args.stdin === "string" ? args.stdin : undefined,
+                  args: Array.isArray(args.args) ? args.args.filter((a): a is string => typeof a === "string") : undefined,
+                });
+                const text = formatSandboxResult(result);
+                send({ type: "tool_result", id, ok: true, content: text.slice(0, 4000) });
+                responseParts.push({
+                  functionResponse: { id: call.id, name: call.name, response: { result: text.slice(0, 8000) } },
+                });
+              } catch (error) {
+                const message = error instanceof Error ? error.message : "The sandbox failed.";
+                send({ type: "tool_result", id, ok: false, content: "", error: message });
+                responseParts.push({
+                  functionResponse: { id: call.id, name: call.name, response: { error: message } },
+                });
+              }
               continue;
             }
 
