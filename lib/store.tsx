@@ -135,6 +135,7 @@ function defaults(): Persisted {
         roles: { ...DEFAULT_ROLE_ASSIGNMENTS },
       },
       customModels: [],
+      providerKeys: {},
     },
   };
 }
@@ -153,6 +154,7 @@ function mergeSettings(raw?: Partial<Settings>): Settings {
       },
     },
     customModels: Array.isArray(raw?.customModels) ? raw.customModels : [],
+    providerKeys: raw?.providerKeys && typeof raw.providerKeys === "object" ? raw.providerKeys : {},
   };
 }
 
@@ -856,7 +858,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       preapprovedServers: approvalsRef.current[s.activeId ?? ""] ?? [],
       orchestration: s.settings.orchestration,
-      customModels: s.settings.customModels,
+      // A model added from a provider catalogue is paid for by that provider's
+      // saved key; a hand-added custom model carries its own token.
+      customModels: s.settings.customModels.map((m) =>
+        m.providerKey && !m.customToken?.trim()
+          ? { ...m, customToken: s.settings.providerKeys?.[m.providerKey] ?? "" }
+          : m,
+      ),
     };
   }, []);
 

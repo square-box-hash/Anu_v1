@@ -1,0 +1,213 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { useStore } from "@/lib/store";
+import type { CustomModelConfig, ProviderId } from "@/lib/models";
+import { cx } from "@/lib/utils";
+import { Check, Refresh, Search } from "./Icons";
+import { SectionTitle, inputClass } from "./ui";
+
+interface CatalogueModel {
+  id: string;
+  label: string;
+  hint?: string;
+}
+
+const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
+  { id: "gemini", label: "Gemini", placeholder: "AIza…" },
+  { id: "openai", label: "OpenAI (ChatGPT)", placeholder: "sk-…" },
+  { id: "anthropic", label: "Anthropic (Claude)", placeholder: "sk-ant-…" },
+];
+
+const PROVIDER_NAME: Record<ProviderId, string> = {
+  gemini: "Gemini",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+};
+
+/** True of the provider's whole API — not a guess about one model. */
+const TIER_NOTE: Record<ProviderId, string> = {
+  gemini: "Free tier exists for some models — Google decides which, and it changes.",
+  openai: "Paid only — no free API tier.",
+  anthropic: "Paid only — no free API tier.",
+};
+
+/**
+ * Paste a provider key, load that account's own model list, and pick a model
+ * from it — instead of writing model ids into the app by hand.
+ */
+export default function ProviderKeys() {
+  const store = useStore();
+  const keys = store.settings.providerKeys ?? {};
+
+  const [catalogue, setCatalogue] = useState<Partial<Record<ProviderId, CatalogueModel[]>>>({});
+  const [open, setOpen] = useState<ProviderId | null>(null);
+  const [loading, setLoading] = useState<ProviderId | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<ProviderId, string>>>({});
+  const [query, setQuery] = useState("");
+
+  const added = useMemo(() => new Set(store.settings.customModels.map((m) => m.id)), [store.settings.customModels]);
+
+  const load = async (provider: ProviderId) => {
+    const key = (keys[provider] ?? "").trim();
+    if (!key) return;
+    setLoading(provider);
+    setErrors((e) => ({ ...e, [provider]: undefined }));
+    try {
+      const res = await fetch("/api/catalogue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, key }),
+      });
+      const data = (await res.json()) as
+        | { ok: true; models: CatalogueModel[] }
+        | { ok: false; error: string };
+      if (!data.ok) {
+        setErrors((e) => ({ ...e, [provider]: data.error }));
+        return;
+      }
+      setCatalogue((c) => ({ ...c, [provider]: data.models }));
+      setOpen(provider);
+      setQuery("");
+    } catch (err) {
+      setErrors((e) => ({ ...e, [provider]: err instanceof Error ? err.message : "Could not load the models." }));
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const useModel = (provider: ProviderId, m: CatalogueModel) => {
+    const entry: CustomModelConfig = {
+      id: m.id,
+      label: m.label,
+      provider: provider === "openai" ? "openai-compatible" : provider,
+      role: "general",
+      providerKey: provider,
+      hint: `${PROVIDER_NAME[provider]} · ${m.hint ?? m.id}`.slice(0, 160),
+      ...(provider === "openai" ? { endpointUrl: "https://api.openai.com/v1" } : {}),
+    };
+    store.addCustomModel(entry);
+  };
+
+  const list = open ? (catalogue[open] ?? []) : [];
+  const shown = list.filter(
+    (m) =>
+      !query.trim() ||
+      m.id.toLowerCase().includes(query.trim().toLowerCase()) ||
+      m.label.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
+      <SectionTitle right={<span className="text-[10px] text-faint">load from the provider</span>}>
+        Providers
+      </SectionTitle>
+
+      {PROVIDERS.map((provider) => {
+        const key = keys[provider.id] ?? "";
+        const error = errors[provider.id];
+        const models = catalogue[provider.id];
+        const isOpen = open === provider.id;
+        return (
+          <div key={provider.id} className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="password"
+                value={key}
+                onChange={(e) =>
+                  store.updateSettings({ providerKeys: { ...keys, [provider.id]: e.target.value } })
+                }
+                placeholder={`${provider.label} API key`}
+                aria-label={`${provider.label} API key`}
+                autoComplete="off"
+                spellCheck={false}
+                className={cx(inputClass, "min-w-0 flex-1 font-mono text-[11.5px]")}
+              />
+              <button
+                type="button"
+                onClick={() => void load(provider.id)}
+                disabled={!key.trim() || loading === provider.id}
+                className="shrink-0 rounded-lg border border-line bg-sunken px-2.5 py-1.5 text-[11.5px] text-muted transition-colors hover:border-linestrong hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {loading === provider.id ? "Loading…" : models ? "Reload" : "Load models"}
+              </button>
+            </div>
+            <p className="px-0.5 text-[10px] text-faint">{TIER_NOTE[provider.id]}</p>
+            {error && (
+              <p className="rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[10.5px] leading-relaxed text-danger">
+                {error}
+              </p>
+            )}
+            {models && !error && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(isOpen ? null : provider.id);
+                  setQuery("");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[11px] text-muted transition-colors hover:text-ink"
+              >
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
+                  {models.length} models
+                </span>
+                <span className="ml-auto text-[10.5px] text-accent-pale">{isOpen ? "Hide" : "Show list"}</span>
+              </button>
+            )}
+
+            {isOpen && models && (
+              <div className="space-y-1.5 rounded-lg border border-line bg-panel p-2">
+                <div className="flex items-center gap-1.5">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-faint" />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Filter models"
+                      aria-label={`Filter ${provider.label} models`}
+                      className={cx(inputClass, "py-1.5 pl-7 text-[11.5px]")}
+                    />
+                  </div>
+                </div>
+
+                <div className="max-h-[220px] space-y-1 overflow-y-auto pr-0.5">
+                  {shown.length === 0 && <p className="px-1 py-2 text-[11px] text-faint">No models match.</p>}
+                  {shown.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => useModel(provider.id, m)}
+                      className={cx(
+                        "flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
+                        added.has(m.id)
+                          ? "border-accent/40 bg-accent/10"
+                          : "border-line bg-surface hover:border-linestrong",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-[11.5px] text-ink">{m.label}</span>
+                        </span>
+                        <span className="block truncate font-mono text-[9.5px] text-faint">{m.id}</span>
+                        {m.hint ? <span className="block truncate text-[10px] text-faint/80">{m.hint}</span> : null}
+                      </span>
+                      {added.has(m.id) ? (
+                        <Check className="mt-0.5 h-3 w-3 shrink-0 text-accent-soft" />
+                      ) : (
+                        <span className="mt-0.5 shrink-0 text-[10px] text-faint">Use</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <p className="text-[10.5px] leading-relaxed text-faint">
+        The list is whatever the provider returns for that key — no model names are stored in the app, so a model released
+        today shows up the same day.
+      </p>
+    </div>
+  );
+}

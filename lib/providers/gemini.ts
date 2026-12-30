@@ -21,8 +21,8 @@ export type GeminiEvent =
       };
     };
 
-export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+export function getGeminiClient(apiKeyOverride?: string): GoogleGenAI {
+  const apiKey = apiKeyOverride?.trim() || process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY is not set on the server.");
   return new GoogleGenAI({
     apiKey,
@@ -264,11 +264,12 @@ export interface StreamOptions {
  * and falling back smoothly if a requested experimental model returns 404/429/400.
  */
 export async function* streamGemini(options: StreamOptions): AsyncGenerator<GeminiEvent> {
-  const ai = getGeminiClient();
   const initialModel = options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const thinkingEnabled = process.env.GEMINI_THINKING !== "0";
 
   const entry = findModel(initialModel, options.customModels);
+  // A model added from the user's own Gemini key pays with that key.
+  const ai = getGeminiClient(entry?.customToken);
   const candidates: string[] = [];
   for (const id of [initialModel, entry?.fallbackId, DEFAULT_MODEL, "gemini-3.1-flash-lite"]) {
     if (id && !candidates.includes(id)) candidates.push(id);
@@ -440,6 +441,93 @@ export async function* streamOpenAiCompatible(options: {
         /* incomplete SSE chunk */
       }
     }
+  }
+}
+
+/**
+ * Anthropic's Messages API, streamed. Used for Claude models added from the
+ * user's own key (see lib/catalogue.ts).
+ */
+export async function* streamAnthropic(options: {
+  model: { id: string; customToken?: string };
+  messages: { role: "user" | "assistant"; content: string }[];
+  systemPrompt?: string;
+  temperature?: number;
+}): AsyncGenerator<GeminiEvent> {
+  const key = options.model.customToken?.trim();
+  if (!key) throw new Error(`Anthropic model "${options.model.id}" has no API key — paste one in Models & config.`);
+
+  const messages = options.messages
+    .filter((m) => m.content?.trim())
+    .map((m) => ({ role: m.role, content: m.content }));
+  if (!messages.length) throw new Error("No messages to send.");
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: options.model.id,
+      max_tokens: 8192,
+      ...(options.systemPrompt?.trim() ? { system: options.systemPrompt.trim() } : {}),
+      ...(typeof options.temperature === "number" ? { temperature: options.temperature } : {}),
+      messages,
+      stream: true,
+    }),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Anthropic (${res.status}): ${detail.slice(0, 300)}`);
+  }
+  if (!res.body) throw new Error("Anthropic returned an empty stream.");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let inputTokens: number | undefined;
+  let outputTokens: number | undefined;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const event = JSON.parse(payload) as {
+          type?: string;
+          delta?: { type?: string; text?: string; thinking?: string };
+          message?: { usage?: { input_tokens?: number; output_tokens?: number } };
+          usage?: { input_tokens?: number; output_tokens?: number };
+        };
+        if (event.type === "message_start") {
+          inputTokens = event.message?.usage?.input_tokens ?? inputTokens;
+        } else if (event.type === "content_block_delta") {
+          if (event.delta?.type === "thinking_delta" && event.delta.thinking) {
+            yield { type: "thought", text: event.delta.thinking };
+          } else if (event.delta?.type === "text_delta" && event.delta.text) {
+            yield { type: "text", text: event.delta.text };
+          }
+        } else if (event.type === "message_delta") {
+          outputTokens = event.usage?.output_tokens ?? outputTokens;
+        }
+      } catch {
+        /* incomplete SSE chunk */
+      }
+    }
+  }
+
+  if (inputTokens || outputTokens) {
+    yield { type: "usage", usage: { inputTokens, outputTokens } };
   }
 }
 

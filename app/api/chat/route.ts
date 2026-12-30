@@ -6,6 +6,7 @@ import {
   isApiKeyInvalidError,
   runAntigravityInteraction,
   runSubagentTask,
+  streamAnthropic,
   streamGemini,
   streamOpenAiCompatible,
   toContents,
@@ -199,8 +200,10 @@ export async function POST(request: Request) {
   const requestedModel = body.model || DEFAULT_MODEL;
   const customEntry = findModel(requestedModel, body.customModels);
   const isCustomHttp = customEntry?.provider === "openai-compatible";
+  const isAnthropic = customEntry?.provider === "anthropic";
+  const userKey = customEntry?.customToken?.trim();
 
-  if (!isCustomHttp && !process.env.GEMINI_API_KEY) {
+  if (!isCustomHttp && !isAnthropic && !userKey && !process.env.GEMINI_API_KEY) {
     return NextResponse.json(
       {
         error: "GEMINI_API_KEY is not set on the server. Check your server environment configuration.",
@@ -263,6 +266,32 @@ export async function POST(request: Request) {
             temperature: body.temperature,
           })) {
             if (event.type === "text" || event.type === "thought") send(event);
+          }
+          return;
+        }
+
+        // Anthropic (Claude) branch — models added from the user's own key
+        if (isAnthropic && customEntry) {
+          send({
+            type: "meta",
+            route: {
+              requestedModel,
+              selectedModel: customEntry.id,
+              category: "claude",
+              complexity: "custom",
+              reason: `Direct request to Anthropic (${customEntry.id})`,
+              steps: ["Direct Anthropic Endpoint"],
+            },
+          });
+
+          const sys = systemPromptFor(body, []);
+          for await (const event of streamAnthropic({
+            model: { id: customEntry.id, customToken: customEntry.customToken },
+            messages: body.messages,
+            systemPrompt: sys,
+            temperature: body.temperature,
+          })) {
+            if (event.type === "text" || event.type === "thought" || event.type === "usage") send(event);
           }
           return;
         }
