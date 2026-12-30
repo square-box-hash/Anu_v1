@@ -23,6 +23,7 @@ import {
 } from "./Icons";
 import { Field, SectionTitle, StatusDot, Toggle, inputClass } from "./ui";
 import CodeTab from "./CodeTab";
+import ProviderKeys from "./ProviderKeys";
 
 export type PanelTab = "skills" | "connectors" | "harness" | "settings" | "memory" | "code";
 
@@ -1043,6 +1044,8 @@ function SettingsTab() {
           })}
         </div>
       </div>
+
+      <ProviderKeys />
 
       <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
         <div className="flex items-center justify-between gap-2">

@@ -1,3 +1,5 @@
+export type ProviderId = "gemini" | "openai" | "anthropic";
+
 export const AUTO_MODEL_ID = "auto";
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
@@ -23,7 +25,7 @@ export interface ModelEntry {
   hint: string;
   role: ModelRole;
   modality: ModelModality;
-  provider: "gemini" | "openai-compatible";
+  provider: "gemini" | "openai-compatible" | "anthropic";
   badge?: string;
   fallbackId?: string;
   selectiveOnly?: boolean;
@@ -39,11 +41,13 @@ export interface ModelEntry {
 export interface CustomModelConfig {
   id: string;
   label: string;
-  provider: "gemini" | "openai-compatible";
+  provider: "gemini" | "openai-compatible" | "anthropic";
   role: ModelRole;
   endpointUrl?: string;
   customToken?: string;
   hint?: string;
+  /** Which saved provider key pays for this model (see Settings.providerKeys). */
+  providerKey?: ProviderId;
 }
 
 export interface RoleAssignments {
@@ -281,11 +285,22 @@ export function getAllModels(customModels: CustomModelConfig[] = []): ModelEntry
         c.hint?.trim() ||
         (c.provider === "openai-compatible"
           ? `custom endpoint · ${c.endpointUrl || "openai-compatible"}`
-          : `custom Gemini ID · ${c.role}`),
+          : c.provider === "anthropic"
+            ? `Claude · ${c.role}`
+            : `custom Gemini ID · ${c.role}`),
       role: c.role,
       modality: "text",
       provider: c.provider,
-      badge: c.provider === "openai-compatible" ? "Custom API" : "Custom",
+      badge:
+        c.provider === "anthropic"
+          ? "Claude"
+          : c.provider === "openai-compatible"
+            ? c.providerKey === "openai"
+              ? "OpenAI"
+              : "Custom API"
+            : c.providerKey === "gemini"
+              ? "Gemini key"
+              : "Custom",
       endpointUrl: c.endpointUrl,
       customToken: c.customToken,
       isGemma: /^gemma-/i.test(c.id),
