@@ -18,6 +18,7 @@ import {
   Plus,
   Search,
   Sliders,
+  Terminal,
   Trash,
   X,
 } from "./Icons";
@@ -29,6 +30,7 @@ const NAV_ITEMS: { id: Section; label: string; Icon: (p: { className?: string })
   { id: "connectors", label: "Connectors", Icon: Plug },
   { id: "skills", label: "Skills", Icon: Bolt },
   { id: "harness", label: "Agents", Icon: Layers },
+  { id: "code", label: "Code", Icon: Terminal },
   { id: "settings", label: "Models & config", Icon: Sliders },
 ];
 

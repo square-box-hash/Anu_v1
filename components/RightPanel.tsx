@@ -22,9 +22,10 @@ import {
   X,
 } from "./Icons";
 import { Field, SectionTitle, StatusDot, Toggle, inputClass } from "./ui";
+import CodeTab from "./CodeTab";
 import ProviderKeys from "./ProviderKeys";
 
-export type PanelTab = "skills" | "connectors" | "harness" | "settings" | "memory";
+export type PanelTab = "skills" | "connectors" | "harness" | "settings" | "memory" | "code";
 
 const TABS: { id: PanelTab; label: string; icon: React.ReactNode }[] = [
   { id: "skills", label: "Skills", icon: <Bolt className="h-3.5 w-3.5" /> },
@@ -1328,6 +1329,7 @@ export function PanelBody({ tab }: { tab: PanelTab }) {
       {tab === "connectors" && <ConnectorsTab />}
       {tab === "harness" && <HarnessTab />}
       {tab === "settings" && <SettingsTab />}
+      {tab === "code" && <CodeTab />}
     </>
   );
 }

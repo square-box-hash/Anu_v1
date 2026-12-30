@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { PanelBody } from "./RightPanel";
 import type { PanelTab } from "./RightPanel";
 import { cx } from "@/lib/utils";
-import { Bolt, BookOpen, Layers, Plug, Sliders, X } from "./Icons";
+import { Bolt, BookOpen, Layers, Plug, Sliders, Terminal, X } from "./Icons";
 
 /** Heading and one-line hint per panel, so the window explains itself. */
 const TITLES: Record<PanelTab, { label: string; hint: string; Icon: (p: { className?: string }) => React.ReactElement }> = {
@@ -34,9 +34,14 @@ const TITLES: Record<PanelTab, { label: string; hint: string; Icon: (p: { classN
     hint: "Which model answers, how it routes, and what it costs.",
     Icon: Sliders,
   },
+  code: {
+    label: "Code",
+    hint: "Write a snippet and run it in the sandbox — many languages, up to 2 GB per run.",
+    Icon: Terminal,
+  },
 };
 
-const ORDER: PanelTab[] = ["memory", "connectors", "skills", "harness", "settings"];
+const ORDER: PanelTab[] = ["memory", "connectors", "skills", "harness", "code", "settings"];
 
 /**
  * A panel is a window, not a sidebar page: opening one centres it over the
