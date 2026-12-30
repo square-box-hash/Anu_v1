@@ -119,10 +119,10 @@ Firebase is configured in `firebase-applet-config.json`; no env vars needed for 
 
 ## Your own model keys
 
-Paste a Gemini, OpenAI or Anthropic key in **Models & config → Providers** and press *Load models*. The app asks that provider what the key can use (`/api/catalogue` → Gemini ListModels, OpenAI `/v1/models`, Anthropic `/v1/models`) and lists them — id, context hint, and a free/paid tag from the provider's published pricing. Pick one and it joins the model list; the key is kept in this browser beside your custom models and sent with the turn.
+Paste a Gemini, OpenAI or Anthropic key in **Models & config → Providers** and press *Load models*. The app asks that provider what the key can use (`/api/catalogue` → Gemini ListModels, OpenAI `/v1/models`, Anthropic `/v1/models`) and lists them — id, context hint, context size. Pick one and it joins the model list; the key is kept in this browser beside your custom models and sent with the turn.
 
 - Gemini models use your key through the Gemini API; OpenAI models go through the OpenAI-compatible endpoint; Claude models use the Anthropic Messages API (`streamAnthropic`).
-- Free-tier tags are a guide: Gemini's free tier covers Flash-class models (2.5 Pro included), image/video/TTS/computer-use models are paid only; OpenAI and Anthropic have no free API tier.
+- No model names are stored in the app and there is no per-model free/paid tag: no provider exposes that in its API, and a rule built from today's names is wrong the day a new model ships. Tier is stated per provider only — Gemini has a free tier for some models (Google decides which), OpenAI and Anthropic are paid only.
 - Nothing is hardcoded — the catalogue is whatever the provider returns for that key.
 
 ## Connectors

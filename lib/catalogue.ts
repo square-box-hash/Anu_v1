@@ -5,21 +5,31 @@ import type { ProviderId } from "./models";
  *
  * Instead of writing model ids into the app, we ask the provider what its key
  * can use: Gemini's ListModels, OpenAI's /v1/models and Anthropic's /v1/models.
- * The list is whatever the account sees — it changes when the provider ships or
- * retires a model.
+ * The list is whatever the account sees — a model released today is in it the
+ * same day, and no model name is written down here.
+ *
+ * There is deliberately no per-model free/paid tag: no provider exposes that in
+ * its API, and a rule written from today's names is wrong the day a new model
+ * ships. Tier is a provider-level fact (see PROVIDER_TIER_NOTE).
  */
 
 export interface CatalogueModel {
   id: string;
   label: string;
   hint?: string;
-  tier: "free" | "paid";
 }
 
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
   gemini: "Gemini",
   openai: "OpenAI (ChatGPT)",
   anthropic: "Anthropic (Claude)",
+};
+
+/** What is true of the whole provider's API, not of one model. */
+export const PROVIDER_TIER_NOTE: Record<ProviderId, string> = {
+  gemini: "Free tier: some Gemini models are free of charge — Google decides which, and it changes; check AI Studio.",
+  openai: "Paid only — the OpenAI API has no free tier.",
+  anthropic: "Paid only — the Anthropic API has no free tier.",
 };
 
 export class CatalogueError extends Error {
@@ -61,20 +71,6 @@ async function getJson(url: string, init: RequestInit, provider: ProviderId): Pr
   }
 }
 
-/**
- * Free-tier tag for a Gemini model, from Google's published pricing (checked
- * Dec 2026): Flash, Flash-Lite, Live, TTS, embedding and Gemma models are free
- * of charge on the free tier; the 2.5 Pro is the one Pro model that is, and
- * image, video, music and computer-use models are paid only. Google can change
- * this — the tag is a guide, not a guarantee.
- */
-function geminiTier(id: string): "free" | "paid" {
-  const s = id.toLowerCase();
-  if (s.includes("pro")) return s.includes("2.5-pro") ? "free" : "paid";
-  if (/(image|imagen|veo|lyria|tts|computer-use|omni|nano-banana)/.test(s)) return "paid";
-  return "free";
-}
-
 async function listGemini(key: string): Promise<CatalogueModel[]> {
   const out: CatalogueModel[] = [];
   let pageToken = "";
@@ -105,7 +101,6 @@ async function listGemini(key: string): Promise<CatalogueModel[]> {
           .filter(Boolean)
           .join(" · ")
           .slice(0, 160),
-        tier: geminiTier(id),
       });
     }
     pageToken = data.nextPageToken ?? "";
@@ -128,7 +123,7 @@ async function listOpenAi(key: string): Promise<CatalogueModel[]> {
     .map((m) => String(m.id ?? ""))
     .filter((id) => id && OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id))
     .sort()
-    .map((id) => ({ id, label: id, hint: "OpenAI API · paid per token", tier: "paid" as const }));
+    .map((id) => ({ id, label: id, hint: "OpenAI API" }));
 }
 
 async function listAnthropic(key: string): Promise<CatalogueModel[]> {
@@ -145,8 +140,7 @@ async function listAnthropic(key: string): Promise<CatalogueModel[]> {
     .map((m) => ({
       id: String(m.id),
       label: m.display_name || String(m.id),
-      hint: "Anthropic API · paid per token",
-      tier: "paid" as const,
+      hint: "Anthropic API",
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
